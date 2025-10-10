@@ -12,3 +12,5 @@ sensor.betriebsanzeige,Standzeit,2024-10-30T04:12:58.519Z
 sensor.betriebsanzeige,Warmwasserbetrieb,2024-10-30T05:03:58.597Z
 sensor.betriebsanzeige,Oelrueckfuehrung,2024-10-30T05:21:59.553Z
 ```
+The Integration on HomeAssistant I used for the weishaupt wbb :
+> https://github.com/OStrama/weishaupt_modbus
