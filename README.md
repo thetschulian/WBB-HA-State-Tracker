@@ -18,5 +18,6 @@ The Integration on HomeAssistant I used for the weishaupt wbb :
 You can easy use the Tracker here
 
 > cloudflarepage url
+
 *Changes made in this Repo will be autopushed to the Cloudflare Page.
 
