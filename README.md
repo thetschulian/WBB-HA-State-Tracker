@@ -14,3 +14,9 @@ sensor.betriebsanzeige,Oelrueckfuehrung,2024-10-30T05:21:59.553Z
 ```
 The Integration on HomeAssistant I used for the weishaupt wbb :
 > https://github.com/OStrama/weishaupt_modbus
+
+You can easy use the Tracker here
+
+>  cloudflarepage url
+> *Change made in this Repo will be autopushed to the Cloudflare Page.
+
