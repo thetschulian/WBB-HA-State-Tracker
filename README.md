@@ -15,7 +15,7 @@ sensor.betriebsanzeige,Oelrueckfuehrung,2024-10-30T05:21:59.553Z
 The Integration on HomeAssistant I used for the weishaupt wbb :
 > https://github.com/OStrama/weishaupt_modbus
 
-You can easy use the Tracker 
+You can easy test the WBB-Tracker 
 
 > [Test it here](https://wbb-ha-state-tracker.pages.dev/)
 
