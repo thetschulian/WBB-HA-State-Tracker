@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Heatpump Betriebsstatus Tracker</title>
+
+    <!-- Libraries -->
+    <link href="bootstrap.min.css" rel="stylesheet">
+    <script src="jquery-3.6.0.min.js"></script>
+    <script src="chart.js"></script>
+    <script src="chartjs-plugin-datalabels.js"></script>
+    <script src="bootstrap.bundle.min.js"></script>
+
+    <style>
+        body {
+            background-color: #f8f9fa;
+        }
+        .container {
+            margin-top: 50px;
+        }
+        table {
+            margin-top: 20px;
+        }
+        #pieChartContainer {
+            position: relative;
+            height: 400px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h2 class="text-center">Heatpump Betriebsstatus Tracker</h2>
+        <div class="card mt-4">
+            <div class="card-body">
+                <h5 class="card-title">Upload one or more CSV files to see the daily status counts:</h5>
+                <input type="file" id="csvFileInput" class="form-control" accept=".csv" multiple>
+            </div>
+        </div>
+        <div class="accordion mt-4" id="accordionExample">
+            <div class="card">
+                <div class="card-header" id="headingOne">
+                    <h5 class="mb-0">
+                        <button class="btn btn-link" type="button" data-toggle="collapse" data-target="#collapseOne" aria-expanded="false" aria-controls="collapseOne">
+                            View Data Table
+                        </button>
+                    </h5>
+                </div>
+                <div id="collapseOne" class="collapse" aria-labelledby="headingOne" data-parent="#accordionExample">
+                    <div class="card-body" id="tableContainer"></div>
+                </div>
+            </div>
+            <div class="card">
+                <div class="card-header" id="headingTwo">
+                    <h5 class="mb-0">
+                        <button class="btn btn-link" type="button" data-toggle="collapse" data-target="#collapseTwo" aria-expanded="true" aria-controls="collapseTwo" id="pieChartAccordionButton">
+                            View Pie Chart
+                        </button>
+                    </h5>
+                </div>
+                <div id="collapseTwo" class="collapse show" aria-labelledby="headingTwo" data-parent="#accordionExample">
+                    <div class="card-body">
+                        <label for="dateSelector">Select a Date:</label>
+                        <select id="dateSelector" class="form-control mb-3"></select>
+                        <div id="pieChartContainer">
+                            <canvas id="pieChart"></canvas>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let aggregatedData = {};
+        let pieChartInstance = null;
+
+        document.getElementById('csvFileInput').addEventListener('change', function(event) {
+            const files = event.target.files;
+            if (files.length === 0) return;
+
+            let allParsed = [];
+
+            const readerPromises = Array.from(files).map(file => {
+                return new Promise((resolve) => {
+                    const reader = new FileReader();
+                    reader.onload = function(e) {
+                        const csv = e.target.result;
+                        const parsed = parseCSV(csv);
+                        resolve(parsed);
+                    };
+                    reader.readAsText(file, 'UTF-8');
+                });
+            });
+
+            Promise.all(readerPromises).then(results => {
+                results.forEach(parsed => {
+                    allParsed = allParsed.concat(parsed);
+                });
+
+                // Optionally sort allParsed by timestamp to help filter/merge logic
+                allParsed.sort((a, b) => a.last_changed - b.last_changed);
+
+                const filteredData = filterData(allParsed);
+                aggregatedData = aggregateData(filteredData);
+                displayTable(aggregatedData);
+                populateDateSelector(aggregatedData);
+                $('#collapseOne').collapse('hide');
+                $('#collapseTwo').collapse('show');
+            });
+        });
+
+        function parseCSV(csv) {
+            const lines = csv.split(/\r?\n/);
+            const result = [];
+            if (lines.length <= 1) return result;
+
+            for (let i = 1; i < lines.length; i++) {
+                const line = lines[i].trim();
+                if (!line) continue;
+
+                // Simple CSV split (assumes no embedded commas/quotes). Adjust if needed.
+                const columns = line.split(',');
+                if (columns.length < 3) continue;
+
+                const entity = columns[0].trim();
+                const stateRaw = columns[1].trim();
+                const timeRaw = columns.slice(2).join(',').trim(); // join the rest in case timestamp has commas
+
+                let dateObj = new Date(timeRaw);
+                if (isNaN(dateObj)) {
+                    // Try fallback parse for common formats (e.g., replace space with T)
+                    dateObj = new Date(timeRaw.replace(' ', 'T'));
+                }
+                if (isNaN(dateObj)) continue;
+
+                const state = stateRaw.normalize ? stateRaw.normalize("NFC") : stateRaw;
+
+                result.push({
+                    entity_id: entity,
+                    state: state,
+                    last_changed: dateObj
+                });
+            }
+            return result;
+        }
+
+        function filterData(data) {
+            const filtered = [];
+            const ignoreStates = ['null', 'unavailable', 'Undefiniert', 'unknown', 'unbekannt'];
+            let previousState = null;
+
+            data.forEach(entry => {
+                const stateLower = (entry.state || '').toString().trim();
+                if (!stateLower) return;
+
+                // Check ignore list case-insensitive
+                if (ignoreStates.some(s => s.toLowerCase() === stateLower.toLowerCase())) {
+                    return;
+                }
+
+                // Prevent counting duplicate states in sequence
+                if (previousState && previousState.state === entry.state) {
+                    return;
+                }
+
+                filtered.push(entry);
+                previousState = entry;
+            });
+            return filtered;
+        }
+
+        function aggregateData(data) {
+            const aggregation = {};
+            data.forEach(entry => {
+                const date = entry.last_changed.toISOString().split('T')[0];
+                const normalizedState = entry.state && entry.state.normalize ? entry.state.normalize("NFC") : entry.state;
+
+                if (!aggregation[date]) {
+                    aggregation[date] = {
+                        Heizbetrieb: 0,
+                        Warmwasserbetrieb: 0,
+                        "Ölrückführung": 0,
+                        Standzeit: 0,
+                        Abtauen: 0
+                    };
+                }
+                if (Object.prototype.hasOwnProperty.call(aggregation[date], normalizedState)) {
+                    aggregation[date][normalizedState]++;
+                }
+            });
+            return aggregation;
+        }
+
+        function displayTable(aggregatedData) {
+            let html = '<table class="table table-bordered table-striped">';
+            html += '<thead class="thead-dark"><tr><th>Date</th><th>Heizbetrieb</th><th>Warmwasserbetrieb</th><th>Ölrückführung</th><th>Standzeit</th><th>Abtauen</th></tr></thead><tbody>';
+
+            const sortedDates = Object.keys(aggregatedData).sort((a, b) => {
+                // ISO dates sort lexically the same as chronologically
+                return a.localeCompare(b);
+            });
+
+            sortedDates.forEach(date => {
+                const row = aggregatedData[date];
+                html += `<tr>
+                    <td>${date}</td>
+                    <td>${row.Heizbetrieb}</td>
+                    <td>${row.Warmwasserbetrieb}</td>
+                    <td>${row["Ölrückführung"]}</td>
+                    <td>${row.Standzeit}</td>
+                    <td>${row.Abtauen}</td>
+                </tr>`;
+            });
+
+            html += '</tbody></table>';
+            document.getElementById('tableContainer').innerHTML = html;
+        }
+
+        function populateDateSelector(aggregatedData) {
+            const dateSelector = document.getElementById('dateSelector');
+            dateSelector.innerHTML = '';
+
+            const sortedDates = Object.keys(aggregatedData).sort((a, b) => a.localeCompare(b)); // oldest first
+            let defaultDate = null;
+
+            sortedDates.forEach(date => {
+                const option = document.createElement('option');
+                option.value = date;
+                option.textContent = date;
+                dateSelector.appendChild(option);
+                if (!defaultDate) defaultDate = date;
+            });
+
+            if (defaultDate) {
+                dateSelector.value = defaultDate;
+                displayPieChart(defaultDate);
+            } else {
+                // Clear chart if no data
+                if (pieChartInstance) {
+                    pieChartInstance.destroy();
+                    pieChartInstance = null;
+                }
+            }
+
+            dateSelector.addEventListener('change', function() {
+                const selectedDate = dateSelector.value;
+                if (selectedDate) {
+                    displayPieChart(selectedDate);
+                }
+            });
+        }
+
+        function displayPieChart(date) {
+            const data = aggregatedData[date] || {
+                Heizbetrieb: 0,
+                Warmwasserbetrieb: 0,
+                "Ölrückführung": 0,
+                Standzeit: 0,
+                Abtauen: 0
+            };
+            const ctx = document.getElementById('pieChart').getContext('2d');
+
+            if (pieChartInstance) {
+                pieChartInstance.destroy();
+            }
+
+            if (typeof Chart !== 'undefined' && typeof ChartDataLabels !== 'undefined') {
+                pieChartInstance = new Chart(ctx, {
+                    type: 'pie',
+                    data: {
+                        labels: ['Heizbetrieb', 'Warmwasserbetrieb', 'Ölrückführung', 'Standzeit', 'Abtauen'],
+                        datasets: [{
+                            data: [
+                                data.Heizbetrieb,
+                                data.Warmwasserbetrieb,
+                                data["Ölrückführung"],
+                                data.Standzeit,
+                                data.Abtauen
+                            ],
+                            backgroundColor: ['#007bff', '#28a745', '#dc3545', '#ffc107', '#17a2b8']
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: {
+                            legend: { position: 'top' },
+                            datalabels: {
+                                color: '#fff',
+                                anchor: 'end',
+                                align: 'start',
+                                formatter: value => value,
+                                font: { weight: 'bold' }
+                            }
+                        }
+                    },
+                    plugins: [ChartDataLabels]
+                });
+            } else {
+                console.error("Chart.js oder ChartDataLabels ist nicht geladen.");
+            }
+        }
+    </script>
+</body>
+</html>
+```
