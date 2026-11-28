@@ -26,7 +26,7 @@
         #pieChartContainer,
         #lineChartContainer {
             position: relative;
-            height: 400px;
+            height: 420px;
         }
         .kpi-box {
             background: #eef4ff;
@@ -96,7 +96,7 @@
                 <div class="card-header" id="headingThree">
                     <h5 class="mb-0">
                         <button class="btn btn-link" type="button" data-toggle="collapse" data-target="#collapseThree" aria-expanded="true" aria-controls="collapseThree" id="lineChartAccordionButton">
-                            View Line Chart (Wochen / Monate / Takte)
+                            View Line Chart (Wochen / Monate / Echte Takte)
                         </button>
                     </h5>
                 </div>
@@ -106,22 +106,22 @@
                             <div class="col-md-6">
                                 <label for="groupingSelector">Auswertung nach Zeitraum:</label>
                                 <select id="groupingSelector" class="form-control">
-                                    <option value="week" selected>Wochenauswertung (z. B. 2026-W48)</option>
+                                    <option value="day" selected>Tagesauswertung (wie oft getaktet pro Tag)</option>
+                                    <option value="week">Wochenauswertung (z. B. 2026-W48)</option>
                                     <option value="month">Monatsauswertung (z. B. 2026-11)</option>
-                                    <option value="day">Tagesauswertung (z. B. 2026-11-28)</option>
                                 </select>
                             </div>
                             <div class="col-md-6">
                                 <label for="lineModeSelector">Diagramm-Fokus:</label>
                                 <select id="lineModeSelector" class="form-control">
-                                    <option value="all" selected>Alle Status-Verläufe + Taktung (Standzeit -> Heizbetrieb)</option>
-                                    <option value="cyclesOnly">Nur Taktung (Standzeit -> Heizbetrieb) & Heizbetrieb</option>
+                                    <option value="cyclesOnly" selected>Nur echte Taktung (Heizbetrieb -> Standzeit -> Heizbetrieb)</option>
+                                    <option value="all">Alle Status-Verläufe + echte Taktung</option>
                                 </select>
                             </div>
                         </div>
 
                         <div id="taktSummaryBox" class="kpi-box">
-                            <strong>Hydraulischer Abgleich – Taktung (Standzeit -> Heizbetrieb):</strong>
+                            <strong>Echte Taktung (Heizbetrieb -> Standzeit -> Heizbetrieb):</strong>
                             <span id="taktSummaryText">Noch keine CSV-Daten geladen.</span>
                         </div>
 
@@ -134,13 +134,13 @@
         </div>
 
         <footer class="app-footer">
-            <span>Heatpump Betriebsstatus Tracker · Lokale CSV-Auswertung</span>
-            <span id="appVersion">Version v1.1.0</span>
+            <span>Heatpump Betriebsstatus Tracker · Ölrückführung &amp; Abtauen zählen nicht als Takt</span>
+            <span id="appVersion">Version v1.1.1</span>
         </footer>
     </div>
 
     <script>
-        const APP_VERSION = 'v1.1.0';
+        const APP_VERSION = 'v1.1.1';
         document.getElementById('appVersion').textContent = `Version ${APP_VERSION}`;
 
         let aggregatedByDay = {};
@@ -175,7 +175,7 @@
                 Standzeit: 0,
                 Abtauen: 0,
                 Anwendungslimit: 0,
-                StandbyToHeatingCycles: 0
+                RealCycles: 0
             };
         }
 
@@ -312,7 +312,8 @@
 
         function aggregateByGrouping(data, grouping) {
             const aggregation = {};
-            let previousMappedState = null;
+            let prev1 = null; // unmittelbar vorheriger Status
+            let prev2 = null; // Status davor
 
             data.forEach(entry => {
                 const periodKey = getPeriodKey(entry.last_changed, grouping);
@@ -327,18 +328,20 @@
                     aggregation[periodKey][mappedState]++;
                 }
 
-                if (previousMappedState === 'Standzeit' && mappedState === 'Heizbetrieb') {
-                    aggregation[periodKey].StandbyToHeatingCycles++;
+                // Echte Taktung: Heizbetrieb -> Standzeit -> Heizbetrieb
+                if (prev2 === 'Heizbetrieb' && prev1 === 'Standzeit' && mappedState === 'Heizbetrieb') {
+                    aggregation[periodKey].RealCycles++;
                 }
 
-                previousMappedState = mappedState;
+                prev2 = prev1;
+                prev1 = mappedState;
             });
             return aggregation;
         }
 
         function displayTable(dayData) {
             let html = '<table class="table table-bordered table-striped">';
-            html += '<thead class="thead-dark"><tr><th>Date</th><th>Heizbetrieb</th><th>Warmwasserbetrieb</th><th>Ölrückführung</th><th>Standzeit</th><th>Abtauen</th><th>Anwendungslimit</th><th>Takte (Standzeit -> Heizbetrieb)</th></tr></thead><tbody>';
+            html += '<thead class="thead-dark"><tr><th>Date</th><th>Echte Takte (Heiz -> Standzeit -> Heiz)</th><th>Heizbetrieb</th><th>Standzeit</th><th>Warmwasserbetrieb</th><th>Ölrückführung</th><th>Abtauen</th><th>Anwendungslimit</th></tr></thead><tbody>';
 
             const sortedDates = Object.keys(dayData).sort((a, b) => a.localeCompare(b));
 
@@ -346,13 +349,13 @@
                 const row = dayData[date];
                 html += `<tr>
                     <td>${date}</td>
+                    <td><strong>${row.RealCycles}</strong></td>
                     <td>${row.Heizbetrieb}</td>
+                    <td>${row.Standzeit}</td>
                     <td>${row.Warmwasserbetrieb}</td>
                     <td>${row["Ölrückführung"]}</td>
-                    <td>${row.Standzeit}</td>
                     <td>${row.Abtauen}</td>
                     <td>${row.Anwendungslimit}</td>
-                    <td><strong>${row.StandbyToHeatingCycles}</strong></td>
                 </tr>`;
             });
 
@@ -438,19 +441,21 @@
             if (labels.length === 0) {
                 summaryEl.textContent = 'Noch keine CSV-Daten geladen.';
             } else {
-                const totalCycles = labels.reduce((sum, key) => sum + (periodMap[key].StandbyToHeatingCycles || 0), 0);
+                const totalCycles = labels.reduce((sum, key) => sum + (periodMap[key].RealCycles || 0), 0);
+                const avgCycles = (totalCycles / labels.length).toFixed(1);
                 const latestKey = labels[labels.length - 1];
-                const latestCycles = periodMap[latestKey].StandbyToHeatingCycles || 0;
-                summaryEl.textContent = `Gesamt im Zeitraum: ${totalCycles} Takte · Aktueller Abschnitt (${latestKey}): ${latestCycles} Takte.`;
+                const latestCycles = periodMap[latestKey].RealCycles || 0;
+                summaryEl.textContent = `Gesamt: ${totalCycles} Takte · Schnitt pro Abschnitt: ${avgCycles} · Zuletzt (${latestKey}): ${latestCycles} Takte.`;
             }
 
             const allDatasets = [
                 {
-                    label: 'Takte (Standzeit -> Heizbetrieb)',
-                    data: labels.map(k => periodMap[k].StandbyToHeatingCycles),
+                    label: 'Echte Takte (Heizbetrieb -> Standzeit -> Heizbetrieb)',
+                    data: labels.map(k => periodMap[k].RealCycles),
                     borderColor: '#e83e8c',
                     backgroundColor: '#e83e8c',
                     borderWidth: 3,
+                    pointRadius: 5,
                     tension: 0.25,
                     fill: false
                 },
@@ -502,7 +507,7 @@
             ];
 
             const datasets = mode === 'cyclesOnly'
-                ? allDatasets.slice(0, 2)
+                ? [allDatasets[0]]
                 : allDatasets;
 
             const ctx = document.getElementById('lineChart').getContext('2d');
@@ -527,7 +532,12 @@
                         plugins: {
                             legend: { position: 'top' },
                             datalabels: {
-                                display: false
+                                display: true,
+                                align: 'top',
+                                anchor: 'end',
+                                color: '#212529',
+                                font: { weight: 'bold', size: 11 },
+                                formatter: value => value > 0 ? value : ''
                             }
                         },
                         scales: {
@@ -536,7 +546,8 @@
                                 ticks: { precision: 0 }
                             }
                         }
-                    }
+                    },
+                    plugins: typeof ChartDataLabels !== 'undefined' ? [ChartDataLabels] : []
                 });
             }
         }
