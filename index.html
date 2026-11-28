@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Heatpump Betriebsstatus Tracker </title>
+    <title>Heatpump Betriebsstatus Tracker</title>
 
     <!-- Libraries -->
     <link href="bootstrap.min.css" rel="stylesheet">
@@ -76,6 +76,43 @@
         let aggregatedData = {};
         let pieChartInstance = null;
 
+        const CATEGORIES = [
+            'Heizbetrieb',
+            'Warmwasserbetrieb',
+            'Ölrückführung',
+            'Standzeit',
+            'Abtauen',
+            'Anwendungslimit'
+        ];
+
+        const STATE_MAP = {
+            'system_operationmode_heating': 'Heizbetrieb',
+            'system_operationmode_pvmode': 'Heizbetrieb',
+            'system_operationmode_hotwater': 'Warmwasserbetrieb',
+            'system_operationmode_oilrecirculation': 'Ölrückführung',
+            'system_operationmode_standbytime': 'Standzeit',
+            'system_operationmode_defrost': 'Abtauen',
+            'system_operationmode_applicationlimit': 'Anwendungslimit'
+        };
+
+        function createEmptyDayCounts() {
+            return {
+                Heizbetrieb: 0,
+                Warmwasserbetrieb: 0,
+                "Ölrückführung": 0,
+                Standzeit: 0,
+                Abtauen: 0,
+                Anwendungslimit: 0
+            };
+        }
+
+        document.getElementById('dateSelector').addEventListener('change', function() {
+            const selectedDate = this.value;
+            if (selectedDate) {
+                displayPieChart(selectedDate);
+            }
+        });
+
         document.getElementById('csvFileInput').addEventListener('change', function(event) {
             const files = event.target.files;
             if (files.length === 0) return;
@@ -99,7 +136,6 @@
                     allParsed = allParsed.concat(parsed);
                 });
 
-                // Optionally sort allParsed by timestamp to help filter/merge logic
                 allParsed.sort((a, b) => a.last_changed - b.last_changed);
 
                 const filteredData = filterData(allParsed);
@@ -120,17 +156,15 @@
                 const line = lines[i].trim();
                 if (!line) continue;
 
-                // Simple CSV split (assumes no embedded commas/quotes). Adjust if needed.
                 const columns = line.split(',');
                 if (columns.length < 3) continue;
 
                 const entity = columns[0].trim();
                 const stateRaw = columns[1].trim();
-                const timeRaw = columns.slice(2).join(',').trim(); // join the rest in case timestamp has commas
+                const timeRaw = columns.slice(2).join(',').trim();
 
                 let dateObj = new Date(timeRaw);
                 if (isNaN(dateObj)) {
-                    // Try fallback parse for common formats (e.g., replace space with T)
                     dateObj = new Date(timeRaw.replace(' ', 'T'));
                 }
                 if (isNaN(dateObj)) continue;
@@ -155,12 +189,10 @@
                 const stateLower = (entry.state || '').toString().trim();
                 if (!stateLower) return;
 
-                // Check ignore list case-insensitive
                 if (ignoreStates.some(s => s.toLowerCase() === stateLower.toLowerCase())) {
                     return;
                 }
 
-                // Prevent counting duplicate states in sequence
                 if (previousState && previousState.state === entry.state) {
                     return;
                 }
@@ -176,18 +208,14 @@
             data.forEach(entry => {
                 const date = entry.last_changed.toISOString().split('T')[0];
                 const normalizedState = entry.state && entry.state.normalize ? entry.state.normalize("NFC") : entry.state;
+                const mappedState = STATE_MAP[normalizedState] || normalizedState;
 
                 if (!aggregation[date]) {
-                    aggregation[date] = {
-                        Heizbetrieb: 0,
-                        Warmwasserbetrieb: 0,
-                        "Ölrückführung": 0,
-                        Standzeit: 0,
-                        Abtauen: 0
-                    };
+                    aggregation[date] = createEmptyDayCounts();
                 }
-                if (Object.prototype.hasOwnProperty.call(aggregation[date], normalizedState)) {
-                    aggregation[date][normalizedState]++;
+
+                if (Object.prototype.hasOwnProperty.call(aggregation[date], mappedState)) {
+                    aggregation[date][mappedState]++;
                 }
             });
             return aggregation;
@@ -195,12 +223,9 @@
 
         function displayTable(aggregatedData) {
             let html = '<table class="table table-bordered table-striped">';
-            html += '<thead class="thead-dark"><tr><th>Date</th><th>Heizbetrieb</th><th>Warmwasserbetrieb</th><th>Ölrückführung</th><th>Standzeit</th><th>Abtauen</th></tr></thead><tbody>';
+            html += '<thead class="thead-dark"><tr><th>Date</th><th>Heizbetrieb</th><th>Warmwasserbetrieb</th><th>Ölrückführung</th><th>Standzeit</th><th>Abtauen</th><th>Anwendungslimit</th></tr></thead><tbody>';
 
-            const sortedDates = Object.keys(aggregatedData).sort((a, b) => {
-                // ISO dates sort lexically the same as chronologically
-                return a.localeCompare(b);
-            });
+            const sortedDates = Object.keys(aggregatedData).sort((a, b) => a.localeCompare(b));
 
             sortedDates.forEach(date => {
                 const row = aggregatedData[date];
@@ -211,6 +236,7 @@
                     <td>${row["Ölrückführung"]}</td>
                     <td>${row.Standzeit}</td>
                     <td>${row.Abtauen}</td>
+                    <td>${row.Anwendungslimit}</td>
                 </tr>`;
             });
 
@@ -222,7 +248,7 @@
             const dateSelector = document.getElementById('dateSelector');
             dateSelector.innerHTML = '';
 
-            const sortedDates = Object.keys(aggregatedData).sort((a, b) => a.localeCompare(b)); // oldest first
+            const sortedDates = Object.keys(aggregatedData).sort((a, b) => a.localeCompare(b));
             let defaultDate = null;
 
             sortedDates.forEach(date => {
@@ -236,30 +262,14 @@
             if (defaultDate) {
                 dateSelector.value = defaultDate;
                 displayPieChart(defaultDate);
-            } else {
-                // Clear chart if no data
-                if (pieChartInstance) {
-                    pieChartInstance.destroy();
-                    pieChartInstance = null;
-                }
+            } else if (pieChartInstance) {
+                pieChartInstance.destroy();
+                pieChartInstance = null;
             }
-
-            dateSelector.addEventListener('change', function() {
-                const selectedDate = dateSelector.value;
-                if (selectedDate) {
-                    displayPieChart(selectedDate);
-                }
-            });
         }
 
         function displayPieChart(date) {
-            const data = aggregatedData[date] || {
-                Heizbetrieb: 0,
-                Warmwasserbetrieb: 0,
-                "Ölrückführung": 0,
-                Standzeit: 0,
-                Abtauen: 0
-            };
+            const data = aggregatedData[date] || createEmptyDayCounts();
             const ctx = document.getElementById('pieChart').getContext('2d');
 
             if (pieChartInstance) {
@@ -270,16 +280,17 @@
                 pieChartInstance = new Chart(ctx, {
                     type: 'pie',
                     data: {
-                        labels: ['Heizbetrieb', 'Warmwasserbetrieb', 'Ölrückführung', 'Standzeit', 'Abtauen'],
+                        labels: CATEGORIES,
                         datasets: [{
                             data: [
                                 data.Heizbetrieb,
                                 data.Warmwasserbetrieb,
                                 data["Ölrückführung"],
                                 data.Standzeit,
-                                data.Abtauen
+                                data.Abtauen,
+                                data.Anwendungslimit
                             ],
-                            backgroundColor: ['#007bff', '#28a745', '#dc3545', '#ffc107', '#17a2b8']
+                            backgroundColor: ['#007bff', '#28a745', '#dc3545', '#ffc107', '#17a2b8', '#6c757d']
                         }]
                     },
                     options: {
@@ -305,5 +316,3 @@
     </script>
 </body>
 </html>
-
-
