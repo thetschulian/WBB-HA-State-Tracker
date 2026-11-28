@@ -22,6 +22,7 @@
         }
         table {
             margin-top: 20px;
+            font-size: 0.9rem;
         }
         #pieChartContainer,
         #lineChartContainer {
@@ -47,7 +48,7 @@
 
         <div class="card mt-4">
             <div class="card-body">
-                <h5 class="card-title">Upload one or more CSV files to see the daily, weekly, and monthly status counts:</h5>
+                <h5 class="card-title">Upload one or more CSV files to see status counts, cycles, and temperatures:</h5>
                 <input type="file" id="csvFileInput" class="form-control" accept=".csv" multiple>
             </div>
         </div>
@@ -57,12 +58,12 @@
                 <div class="card-header" id="headingOne">
                     <h5 class="mb-0">
                         <button class="btn btn-link" type="button" data-toggle="collapse" data-target="#collapseOne" aria-expanded="false" aria-controls="collapseOne">
-                            View Data Table
+                            View Data Table (Takte &amp; Messwerte gegenübergestellt)
                         </button>
                     </h5>
                 </div>
                 <div id="collapseOne" class="collapse" aria-labelledby="headingOne" data-parent="#accordionExample">
-                    <div class="card-body" id="tableContainer"></div>
+                    <div class="card-body table-responsive" id="tableContainer"></div>
                 </div>
             </div>
 
@@ -124,13 +125,13 @@
         </div>
 
         <footer class="app-footer">
-            <span>Heatpump Betriebsstatus Tracker · Ölrückführung &amp; Abtauen zählen nicht als Takt</span>
-            <span id="appVersion">Version v1.1.2</span>
+            <span>Heatpump Betriebsstatus Tracker · Kurz-Takt = Standzeit unter 20 Min. vor Wiederanlauf</span>
+            <span id="appVersion">Version v1.2.0</span>
         </footer>
     </div>
 
     <script>
-        const APP_VERSION = 'v1.1.2';
+        const APP_VERSION = 'v1.2.0';
         document.getElementById('appVersion').textContent = `Version ${APP_VERSION}`;
 
         let aggregatedByDay = {};
@@ -157,6 +158,16 @@
             'system_operationmode_applicationlimit': 'Anwendungslimit'
         };
 
+        const NUMERIC_ENTITIES = {
+            req: 'sensor.wh_warmepumpe_leistungsanforderung',
+            vl: 'sensor.wh_warmepumpe_vorlauftemperatur',
+            rl: 'sensor.wh_warmepumpe_rucklauftemperatur',
+            vlSoll: 'sensor.wh_heizkreis_vorlaufsolltemperatur',
+            wwIst: 'sensor.wh_warmwasser_warmwassertemperatur',
+            wwSoll: 'sensor.wh_warmwasser_warmwassersolltemperatur',
+            airIn: 'sensor.wh_system_luftansaugtemperatur'
+        };
+
         function createEmptyCounts() {
             return {
                 Heizbetrieb: 0,
@@ -165,8 +176,23 @@
                 Standzeit: 0,
                 Abtauen: 0,
                 Anwendungslimit: 0,
-                RealCycles: 0
+                RealCycles: 0,
+                ShortCycles: 0,
+                sensorSamples: {
+                    req: [],
+                    vl: [],
+                    rl: [],
+                    vlSoll: [],
+                    wwIst: [],
+                    wwSoll: [],
+                    airIn: []
+                }
             };
+        }
+
+        function avg(arr) {
+            if (!arr || arr.length === 0) return null;
+            return (arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(1);
         }
 
         function getIsoWeekKey(dateObj) {
@@ -181,64 +207,45 @@
 
         function getPeriodKey(dateObj, grouping) {
             const isoDate = dateObj.toISOString().split('T')[0];
-            if (grouping === 'month') {
-                return isoDate.slice(0, 7);
-            }
-            if (grouping === 'week') {
-                return getIsoWeekKey(dateObj);
-            }
+            if (grouping === 'month') return isoDate.slice(0, 7);
+            if (grouping === 'week') return getIsoWeekKey(dateObj);
             return isoDate;
         }
 
         document.getElementById('dateSelector').addEventListener('change', function() {
-            if (this.value) {
-                displayPieChart(this.value);
-            }
+            if (this.value) displayPieChart(this.value);
         });
 
-        document.getElementById('groupingSelector').addEventListener('change', function() {
-            updateLineSection();
-        });
-
-        document.getElementById('lineModeSelector').addEventListener('change', function() {
-            updateLineSection();
-        });
+        document.getElementById('groupingSelector').addEventListener('change', updateLineSection);
+        document.getElementById('lineModeSelector').addEventListener('change', updateLineSection);
 
         document.getElementById('csvFileInput').addEventListener('change', function(event) {
             const files = event.target.files;
             if (files.length === 0) return;
 
             let allParsed = [];
-
             const readerPromises = Array.from(files).map(file => {
                 return new Promise((resolve) => {
                     const reader = new FileReader();
-                    reader.onload = function(e) {
-                        const csv = e.target.result;
-                        resolve(parseCSV(csv));
-                    };
+                    reader.onload = e => resolve(parseCSV(e.target.result));
                     reader.readAsText(file, 'UTF-8');
                 });
             });
 
             Promise.all(readerPromises).then(results => {
-                results.forEach(parsed => {
-                    allParsed = allParsed.concat(parsed);
-                });
-
+                results.forEach(parsed => { allParsed = allParsed.concat(parsed); });
                 allParsed.sort((a, b) => a.last_changed - b.last_changed);
 
-                const filteredData = filterData(allParsed);
-                aggregatedByDay = aggregateByGrouping(filteredData, 'day');
+                aggregatedByDay = aggregateByGrouping(allParsed, 'day');
                 aggregatedByPeriod.day = aggregatedByDay;
-                aggregatedByPeriod.week = aggregateByGrouping(filteredData, 'week');
-                aggregatedByPeriod.month = aggregateByGrouping(filteredData, 'month');
+                aggregatedByPeriod.week = aggregateByGrouping(allParsed, 'week');
+                aggregatedByPeriod.month = aggregateByGrouping(allParsed, 'month');
 
                 displayTable(aggregatedByDay);
                 populateDateSelector(aggregatedByDay);
                 updateLineSection();
 
-                $('#collapseOne').collapse('hide');
+                $('#collapseOne').collapse('show');
                 $('#collapseTwo').collapse('show');
                 $('#collapseThree').collapse('show');
             });
@@ -252,47 +259,41 @@
             for (let i = 1; i < lines.length; i++) {
                 const line = lines[i].trim();
                 if (!line) continue;
-
                 const columns = line.split(',');
                 if (columns.length < 3) continue;
 
                 const entity = columns[0].trim();
                 const stateRaw = columns[1].trim();
-                const timeRaw = columns.slice(2).join(',').trim();
+                const timeRaw = columns[2].trim();
 
                 let dateObj = new Date(timeRaw);
-                if (isNaN(dateObj)) {
-                    dateObj = new Date(timeRaw.replace(' ', 'T'));
-                }
+                if (isNaN(dateObj)) dateObj = new Date(timeRaw.replace(' ', 'T'));
                 if (isNaN(dateObj)) continue;
 
                 const state = stateRaw.normalize ? stateRaw.normalize("NFC") : stateRaw;
+                const numVal = parseFloat(state.replace(',', '.'));
 
                 result.push({
                     entity_id: entity,
                     state: state,
+                    numValue: Number.isFinite(numVal) ? numVal : null,
                     last_changed: dateObj
                 });
             }
             return result;
         }
 
-        function filterData(data) {
+        function filterStateRows(data) {
             const filtered = [];
             const ignoreStates = ['null', 'unavailable', 'Undefiniert', 'unknown', 'unbekannt'];
             let previousState = null;
 
             data.forEach(entry => {
+                if (entry.entity_id !== 'sensor.wh_system_betriebsanzeige') return;
                 const stateLower = (entry.state || '').toString().trim();
                 if (!stateLower) return;
-
-                if (ignoreStates.some(s => s.toLowerCase() === stateLower.toLowerCase())) {
-                    return;
-                }
-
-                if (previousState && previousState.state === entry.state) {
-                    return;
-                }
+                if (ignoreStates.some(s => s.toLowerCase() === stateLower.toLowerCase())) return;
+                if (previousState && previousState.state === entry.state) return;
 
                 filtered.push(entry);
                 previousState = entry;
@@ -300,51 +301,96 @@
             return filtered;
         }
 
-        function aggregateByGrouping(data, grouping) {
+        function aggregateByGrouping(allData, grouping) {
             const aggregation = {};
+
+            // 1. Collect numeric sensor values per period
+            allData.forEach(entry => {
+                if (entry.numValue === null) return;
+                const periodKey = getPeriodKey(entry.last_changed, grouping);
+                if (!aggregation[periodKey]) aggregation[periodKey] = createEmptyCounts();
+
+                Object.keys(NUMERIC_ENTITIES).forEach(key => {
+                    if (entry.entity_id === NUMERIC_ENTITIES[key]) {
+                        aggregation[periodKey].sensorSamples[key].push(entry.numValue);
+                    }
+                });
+            });
+
+            // 2. Count state transitions and real cycles
+            const stateRows = filterStateRows(allData);
             let prev1 = null;
             let prev2 = null;
+            let prev1Time = null;
 
-            data.forEach(entry => {
+            stateRows.forEach(entry => {
                 const periodKey = getPeriodKey(entry.last_changed, grouping);
-                const normalizedState = entry.state && entry.state.normalize ? entry.state.normalize("NFC") : entry.state;
-                const mappedState = STATE_MAP[normalizedState] || normalizedState;
+                const mappedState = STATE_MAP[entry.state] || entry.state;
 
-                if (!aggregation[periodKey]) {
-                    aggregation[periodKey] = createEmptyCounts();
-                }
-
+                if (!aggregation[periodKey]) aggregation[periodKey] = createEmptyCounts();
                 if (Object.prototype.hasOwnProperty.call(aggregation[periodKey], mappedState)) {
                     aggregation[periodKey][mappedState]++;
                 }
 
                 if (prev2 === 'Heizbetrieb' && prev1 === 'Standzeit' && mappedState === 'Heizbetrieb') {
                     aggregation[periodKey].RealCycles++;
+                    if (prev1Time) {
+                        const standbyMin = (entry.last_changed - prev1Time) / 60000;
+                        if (standbyMin < 20) {
+                            aggregation[periodKey].ShortCycles++;
+                        }
+                    }
                 }
 
                 prev2 = prev1;
                 prev1 = mappedState;
+                prev1Time = entry.last_changed;
             });
+
             return aggregation;
         }
 
         function displayTable(dayData) {
             let html = '<table class="table table-bordered table-striped">';
-            html += '<thead class="thead-dark"><tr><th>Date</th><th>Echte Takte (Heiz -> Standzeit -> Heiz)</th><th>Heizbetrieb</th><th>Standzeit</th><th>Warmwasserbetrieb</th><th>Ölrückführung</th><th>Abtauen</th><th>Anwendungslimit</th></tr></thead><tbody>';
+            html += `<thead class="thead-dark">
+                <tr>
+                    <th>Datum</th>
+                    <th>Takte (Kurz &lt;20m)</th>
+                    <th>Heiz / Stand / WW / Öl / Abtau</th>
+                    <th>Anforderung Ø</th>
+                    <th>VL / RL / Soll Ø</th>
+                    <th>WW Ist / Soll Ø</th>
+                    <th>Außenluft Ø</th>
+                </tr>
+            </thead><tbody>`;
 
             const sortedDates = Object.keys(dayData).sort((a, b) => a.localeCompare(b));
-
             sortedDates.forEach(date => {
-                const row = dayData[date];
+                const r = dayData[date];
+                const s = r.sensorSamples;
+                const reqAvg = avg(s.req);
+                const vlAvg = avg(s.vl);
+                const rlAvg = avg(s.rl);
+                const vlSollAvg = avg(s.vlSoll);
+                const wwIstAvg = avg(s.wwIst);
+                const wwSollAvg = avg(s.wwSoll);
+                const airAvg = avg(s.airIn);
+
+                const vlSummary = (vlAvg || rlAvg || vlSollAvg)
+                    ? `${vlAvg ?? '-'} / ${rlAvg ?? '-'} / ${vlSollAvg ?? '-'} °C`
+                    : '-';
+                const wwSummary = (wwIstAvg || wwSollAvg)
+                    ? `${wwIstAvg ?? '-'} / ${wwSollAvg ?? '-'} °C`
+                    : '-';
+
                 html += `<tr>
-                    <td>${date}</td>
-                    <td><strong>${row.RealCycles}</strong></td>
-                    <td>${row.Heizbetrieb}</td>
-                    <td>${row.Standzeit}</td>
-                    <td>${row.Warmwasserbetrieb}</td>
-                    <td>${row["Ölrückführung"]}</td>
-                    <td>${row.Abtauen}</td>
-                    <td>${row.Anwendungslimit}</td>
+                    <td><strong>${date}</strong></td>
+                    <td><strong>${r.RealCycles}</strong> <span class="text-muted">(${r.ShortCycles} kurz)</span></td>
+                    <td>${r.Heizbetrieb} / ${r.Standzeit} / ${r.Warmwasserbetrieb} / ${r["Ölrückführung"]} / ${r.Abtauen}</td>
+                    <td>${reqAvg !== null ? reqAvg + ' %' : '-'}</td>
+                    <td>${vlSummary}</td>
+                    <td>${wwSummary}</td>
+                    <td>${airAvg !== null ? airAvg + ' °C' : '-'}</td>
                 </tr>`;
             });
 
@@ -379,10 +425,7 @@
         function displayPieChart(date) {
             const data = aggregatedByDay[date] || createEmptyCounts();
             const ctx = document.getElementById('pieChart').getContext('2d');
-
-            if (pieChartInstance) {
-                pieChartInstance.destroy();
-            }
+            if (pieChartInstance) pieChartInstance.destroy();
 
             if (typeof Chart !== 'undefined' && typeof ChartDataLabels !== 'undefined') {
                 pieChartInstance = new Chart(ctx, {
@@ -431,8 +474,8 @@
                 summaryEl.textContent = 'Noch keine CSV-Daten geladen.';
             } else {
                 const totalCycles = labels.reduce((sum, key) => sum + (periodMap[key].RealCycles || 0), 0);
-                const avgCycles = (totalCycles / labels.length).toFixed(1);
-                summaryEl.textContent = `Summe im gewählten Bereich: ${totalCycles} Takte · Durchschnitt: ${avgCycles} Takte pro Abschnitt`;
+                const totalShort = labels.reduce((sum, key) => sum + (periodMap[key].ShortCycles || 0), 0);
+                summaryEl.textContent = `Summe im Bereich: ${totalCycles} Takte (davon ${totalShort} Kurz-Takte unter 20 Min. Standzeit)`;
             }
 
             const allDatasets = [
@@ -493,29 +536,19 @@
                 }
             ];
 
-            const datasets = mode === 'cyclesOnly'
-                ? [allDatasets[0]]
-                : allDatasets;
+            const datasets = mode === 'cyclesOnly' ? [allDatasets[0]] : allDatasets;
 
             const ctx = document.getElementById('lineChart').getContext('2d');
-            if (lineChartInstance) {
-                lineChartInstance.destroy();
-            }
+            if (lineChartInstance) lineChartInstance.destroy();
 
             if (typeof Chart !== 'undefined') {
                 lineChartInstance = new Chart(ctx, {
                     type: 'line',
-                    data: {
-                        labels: labels,
-                        datasets: datasets
-                    },
+                    data: { labels: labels, datasets: datasets },
                     options: {
                         responsive: true,
                         maintainAspectRatio: false,
-                        interaction: {
-                            mode: 'index',
-                            intersect: false
-                        },
+                        interaction: { mode: 'index', intersect: false },
                         plugins: {
                             legend: { position: 'top' },
                             datalabels: {
@@ -528,10 +561,7 @@
                             }
                         },
                         scales: {
-                            y: {
-                                beginAtZero: true,
-                                ticks: { precision: 0 }
-                            }
+                            y: { beginAtZero: true, ticks: { precision: 0 } }
                         }
                     },
                     plugins: typeof ChartDataLabels !== 'undefined' ? [ChartDataLabels] : []
