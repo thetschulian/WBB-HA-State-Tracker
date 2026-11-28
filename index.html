@@ -28,13 +28,6 @@
             position: relative;
             height: 420px;
         }
-        .kpi-box {
-            background: #eef4ff;
-            border-left: 4px solid #007bff;
-            padding: 12px 16px;
-            border-radius: 4px;
-            margin-bottom: 16px;
-        }
         footer.app-footer {
             margin-top: 48px;
             padding-top: 16px;
@@ -106,7 +99,7 @@
                             <div class="col-md-6">
                                 <label for="groupingSelector">Auswertung nach Zeitraum:</label>
                                 <select id="groupingSelector" class="form-control">
-                                    <option value="day" selected>Tagesauswertung (wie oft getaktet pro Tag)</option>
+                                    <option value="day" selected>Tagesauswertung (Takte pro Tag)</option>
                                     <option value="week">Wochenauswertung (z. B. 2026-W48)</option>
                                     <option value="month">Monatsauswertung (z. B. 2026-11)</option>
                                 </select>
@@ -120,10 +113,7 @@
                             </div>
                         </div>
 
-                        <div id="taktSummaryBox" class="kpi-box">
-                            <strong>Echte Taktung (Heizbetrieb -> Standzeit -> Heizbetrieb):</strong>
-                            <span id="taktSummaryText">Noch keine CSV-Daten geladen.</span>
-                        </div>
+                        <p id="taktSummaryText" class="text-muted small mb-2">Noch keine CSV-Daten geladen.</p>
 
                         <div id="lineChartContainer">
                             <canvas id="lineChart"></canvas>
@@ -135,12 +125,12 @@
 
         <footer class="app-footer">
             <span>Heatpump Betriebsstatus Tracker · Ölrückführung &amp; Abtauen zählen nicht als Takt</span>
-            <span id="appVersion">Version v1.1.1</span>
+            <span id="appVersion">Version v1.1.2</span>
         </footer>
     </div>
 
     <script>
-        const APP_VERSION = 'v1.1.1';
+        const APP_VERSION = 'v1.1.2';
         document.getElementById('appVersion').textContent = `Version ${APP_VERSION}`;
 
         let aggregatedByDay = {};
@@ -312,8 +302,8 @@
 
         function aggregateByGrouping(data, grouping) {
             const aggregation = {};
-            let prev1 = null; // unmittelbar vorheriger Status
-            let prev2 = null; // Status davor
+            let prev1 = null;
+            let prev2 = null;
 
             data.forEach(entry => {
                 const periodKey = getPeriodKey(entry.last_changed, grouping);
@@ -328,7 +318,6 @@
                     aggregation[periodKey][mappedState]++;
                 }
 
-                // Echte Taktung: Heizbetrieb -> Standzeit -> Heizbetrieb
                 if (prev2 === 'Heizbetrieb' && prev1 === 'Standzeit' && mappedState === 'Heizbetrieb') {
                     aggregation[periodKey].RealCycles++;
                 }
@@ -443,9 +432,7 @@
             } else {
                 const totalCycles = labels.reduce((sum, key) => sum + (periodMap[key].RealCycles || 0), 0);
                 const avgCycles = (totalCycles / labels.length).toFixed(1);
-                const latestKey = labels[labels.length - 1];
-                const latestCycles = periodMap[latestKey].RealCycles || 0;
-                summaryEl.textContent = `Gesamt: ${totalCycles} Takte · Schnitt pro Abschnitt: ${avgCycles} · Zuletzt (${latestKey}): ${latestCycles} Takte.`;
+                summaryEl.textContent = `Summe im gewählten Bereich: ${totalCycles} Takte · Durchschnitt: ${avgCycles} Takte pro Abschnitt`;
             }
 
             const allDatasets = [
