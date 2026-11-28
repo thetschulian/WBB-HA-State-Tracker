@@ -27,7 +27,18 @@
         #pieChartContainer,
         #lineChartContainer {
             position: relative;
-            height: 420px;
+            height: 450px;
+        }
+        .overlay-toolbar {
+            background: #f1f3f5;
+            border: 1px solid #dee2e6;
+            border-radius: 6px;
+            padding: 10px 14px;
+            margin-bottom: 14px;
+        }
+        .overlay-toolbar .form-check-inline {
+            margin-right: 14px;
+            margin-bottom: 4px;
         }
         footer.app-footer {
             margin-top: 48px;
@@ -90,14 +101,14 @@
                 <div class="card-header" id="headingThree">
                     <h5 class="mb-0">
                         <button class="btn btn-link" type="button" data-toggle="collapse" data-target="#collapseThree" aria-expanded="true" aria-controls="collapseThree" id="lineChartAccordionButton">
-                            View Line Chart (Wochen / Monate / Echte Takte)
+                            View Line Chart (Wochen / Monate / Echte Takte &amp; Messwerte)
                         </button>
                     </h5>
                 </div>
                 <div id="collapseThree" class="collapse show" aria-labelledby="headingThree" data-parent="#accordionExample">
                     <div class="card-body">
                         <div class="row mb-3">
-                            <div class="col-md-6">
+                            <div class="col-md-4">
                                 <label for="groupingSelector">Auswertung nach Zeitraum:</label>
                                 <select id="groupingSelector" class="form-control">
                                     <option value="day" selected>Tagesauswertung (Takte pro Tag)</option>
@@ -105,12 +116,42 @@
                                     <option value="month">Monatsauswertung (z. B. 2026-11)</option>
                                 </select>
                             </div>
-                            <div class="col-md-6">
-                                <label for="lineModeSelector">Diagramm-Fokus:</label>
+                            <div class="col-md-5">
+                                <label for="lineModeSelector">Status-Basis:</label>
                                 <select id="lineModeSelector" class="form-control">
                                     <option value="cyclesOnly" selected>Nur echte Taktung (Heizbetrieb -> Standzeit -> Heizbetrieb)</option>
                                     <option value="all">Alle Status-Verläufe + echte Taktung</option>
                                 </select>
+                            </div>
+                            <div class="col-md-3 d-flex align-items-end">
+                                <div class="form-check mb-2">
+                                    <input class="form-check-input" type="checkbox" id="toggleLabelsCheckbox" checked>
+                                    <label class="form-check-label" for="toggleLabelsCheckbox">Zahlen an Punkten</label>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="overlay-toolbar">
+                            <div class="small font-weight-bold mb-1">Vergleichskurven ein-/ausblenden (rechte Achse °C / %):</div>
+                            <div class="form-check form-check-inline">
+                                <input class="form-check-input overlay-toggle" type="checkbox" id="ovAirIn" value="airIn" checked>
+                                <label class="form-check-label" for="ovAirIn">Luftansaugtemperatur Ø (°C)</label>
+                            </div>
+                            <div class="form-check form-check-inline">
+                                <input class="form-check-input overlay-toggle" type="checkbox" id="ovReq" value="req" checked>
+                                <label class="form-check-label" for="ovReq">Leistungsanforderung Ø (%)</label>
+                            </div>
+                            <div class="form-check form-check-inline">
+                                <input class="form-check-input overlay-toggle" type="checkbox" id="ovVl" value="vl">
+                                <label class="form-check-label" for="ovVl">Vorlauf IST Ø (°C)</label>
+                            </div>
+                            <div class="form-check form-check-inline">
+                                <input class="form-check-input overlay-toggle" type="checkbox" id="ovRl" value="rl">
+                                <label class="form-check-label" for="ovRl">Rücklauf Ø (°C)</label>
+                            </div>
+                            <div class="form-check form-check-inline">
+                                <input class="form-check-input overlay-toggle" type="checkbox" id="ovVlSoll" value="vlSoll">
+                                <label class="form-check-label" for="ovVlSoll">Vorlauf SOLL Ø (°C)</label>
                             </div>
                         </div>
 
@@ -126,12 +167,12 @@
 
         <footer class="app-footer">
             <span>Heatpump Betriebsstatus Tracker · Kurz-Takt = Standzeit unter 20 Min. vor Wiederanlauf</span>
-            <span id="appVersion">Version v1.2.0</span>
+            <span id="appVersion">Version v1.3.0</span>
         </footer>
     </div>
 
     <script>
-        const APP_VERSION = 'v1.2.0';
+        const APP_VERSION = 'v1.3.0';
         document.getElementById('appVersion').textContent = `Version ${APP_VERSION}`;
 
         let aggregatedByDay = {};
@@ -168,6 +209,34 @@
             airIn: 'sensor.wh_system_luftansaugtemperatur'
         };
 
+        const OVERLAY_CONFIG = {
+            airIn: {
+                label: 'Luftansaugtemperatur Ø (°C)',
+                color: '#20c997',
+                dash: [5, 4]
+            },
+            req: {
+                label: 'Leistungsanforderung Ø (%)',
+                color: '#6f42c1',
+                dash: [3, 3]
+            },
+            vl: {
+                label: 'Vorlauf IST Ø (°C)',
+                color: '#fd7e14',
+                dash: []
+            },
+            rl: {
+                label: 'Rücklauf Ø (°C)',
+                color: '#6610f2',
+                dash: [2, 2]
+            },
+            vlSoll: {
+                label: 'Vorlauf SOLL Ø (°C)',
+                color: '#795548',
+                dash: [6, 3]
+            }
+        };
+
         function createEmptyCounts() {
             return {
                 Heizbetrieb: 0,
@@ -190,9 +259,14 @@
             };
         }
 
-        function avg(arr) {
+        function avgNumber(arr) {
             if (!arr || arr.length === 0) return null;
-            return (arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(1);
+            return Number((arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(1));
+        }
+
+        function avgString(arr) {
+            const v = avgNumber(arr);
+            return v !== null ? v.toFixed(1) : null;
         }
 
         function getIsoWeekKey(dateObj) {
@@ -218,6 +292,11 @@
 
         document.getElementById('groupingSelector').addEventListener('change', updateLineSection);
         document.getElementById('lineModeSelector').addEventListener('change', updateLineSection);
+        document.getElementById('toggleLabelsCheckbox').addEventListener('change', updateLineSection);
+
+        document.querySelectorAll('.overlay-toggle').forEach(cb => {
+            cb.addEventListener('change', updateLineSection);
+        });
 
         document.getElementById('csvFileInput').addEventListener('change', function(event) {
             const files = event.target.files;
@@ -304,7 +383,6 @@
         function aggregateByGrouping(allData, grouping) {
             const aggregation = {};
 
-            // 1. Collect numeric sensor values per period
             allData.forEach(entry => {
                 if (entry.numValue === null) return;
                 const periodKey = getPeriodKey(entry.last_changed, grouping);
@@ -317,7 +395,6 @@
                 });
             });
 
-            // 2. Count state transitions and real cycles
             const stateRows = filterStateRows(allData);
             let prev1 = null;
             let prev2 = null;
@@ -368,13 +445,13 @@
             sortedDates.forEach(date => {
                 const r = dayData[date];
                 const s = r.sensorSamples;
-                const reqAvg = avg(s.req);
-                const vlAvg = avg(s.vl);
-                const rlAvg = avg(s.rl);
-                const vlSollAvg = avg(s.vlSoll);
-                const wwIstAvg = avg(s.wwIst);
-                const wwSollAvg = avg(s.wwSoll);
-                const airAvg = avg(s.airIn);
+                const reqAvg = avgString(s.req);
+                const vlAvg = avgString(s.vl);
+                const rlAvg = avgString(s.rl);
+                const vlSollAvg = avgString(s.vlSoll);
+                const wwIstAvg = avgString(s.wwIst);
+                const wwSollAvg = avgString(s.wwSoll);
+                const airAvg = avgString(s.airIn);
 
                 const vlSummary = (vlAvg || rlAvg || vlSollAvg)
                     ? `${vlAvg ?? '-'} / ${rlAvg ?? '-'} / ${vlSollAvg ?? '-'} °C`
@@ -466,6 +543,7 @@
         function updateLineSection() {
             const grouping = document.getElementById('groupingSelector').value;
             const mode = document.getElementById('lineModeSelector').value;
+            const showLabels = document.getElementById('toggleLabelsCheckbox').checked;
             const periodMap = aggregatedByPeriod[grouping] || {};
             const labels = Object.keys(periodMap).sort((a, b) => a.localeCompare(b));
 
@@ -478,7 +556,7 @@
                 summaryEl.textContent = `Summe im Bereich: ${totalCycles} Takte (davon ${totalShort} Kurz-Takte unter 20 Min. Standzeit)`;
             }
 
-            const allDatasets = [
+            const stateDatasets = [
                 {
                     label: 'Echte Takte (Heizbetrieb -> Standzeit -> Heizbetrieb)',
                     data: labels.map(k => periodMap[k].RealCycles),
@@ -487,7 +565,8 @@
                     borderWidth: 3,
                     pointRadius: 5,
                     tension: 0.25,
-                    fill: false
+                    fill: false,
+                    yAxisID: 'y'
                 },
                 {
                     label: 'Heizbetrieb',
@@ -496,7 +575,8 @@
                     backgroundColor: '#007bff',
                     borderWidth: 2,
                     tension: 0.25,
-                    fill: false
+                    fill: false,
+                    yAxisID: 'y'
                 },
                 {
                     label: 'Standzeit',
@@ -505,7 +585,8 @@
                     backgroundColor: '#ffc107',
                     borderWidth: 2,
                     tension: 0.25,
-                    fill: false
+                    fill: false,
+                    yAxisID: 'y'
                 },
                 {
                     label: 'Abtauen',
@@ -514,7 +595,8 @@
                     backgroundColor: '#17a2b8',
                     borderWidth: 2,
                     tension: 0.25,
-                    fill: false
+                    fill: false,
+                    yAxisID: 'y'
                 },
                 {
                     label: 'Warmwasserbetrieb',
@@ -523,7 +605,8 @@
                     backgroundColor: '#28a745',
                     borderWidth: 2,
                     tension: 0.25,
-                    fill: false
+                    fill: false,
+                    yAxisID: 'y'
                 },
                 {
                     label: 'Ölrückführung',
@@ -532,11 +615,35 @@
                     backgroundColor: '#dc3545',
                     borderWidth: 2,
                     tension: 0.25,
-                    fill: false
+                    fill: false,
+                    yAxisID: 'y'
                 }
             ];
 
-            const datasets = mode === 'cyclesOnly' ? [allDatasets[0]] : allDatasets;
+            const activeStateDatasets = mode === 'cyclesOnly' ? [stateDatasets[0]] : stateDatasets;
+
+            const activeOverlays = [];
+            document.querySelectorAll('.overlay-toggle:checked').forEach(cb => {
+                const key = cb.value;
+                const cfg = OVERLAY_CONFIG[key];
+                if (!cfg) return;
+                activeOverlays.push({
+                    label: cfg.label,
+                    data: labels.map(k => avgNumber(periodMap[k]?.sensorSamples?.[key] || [])),
+                    borderColor: cfg.color,
+                    backgroundColor: cfg.color,
+                    borderWidth: 2,
+                    borderDash: cfg.dash,
+                    pointRadius: 3,
+                    spanGaps: true,
+                    tension: 0.25,
+                    fill: false,
+                    yAxisID: 'y1'
+                });
+            });
+
+            const allDatasets = activeStateDatasets.concat(activeOverlays);
+            const hasRightAxis = activeOverlays.length > 0;
 
             const ctx = document.getElementById('lineChart').getContext('2d');
             if (lineChartInstance) lineChartInstance.destroy();
@@ -544,7 +651,7 @@
             if (typeof Chart !== 'undefined') {
                 lineChartInstance = new Chart(ctx, {
                     type: 'line',
-                    data: { labels: labels, datasets: datasets },
+                    data: { labels: labels, datasets: allDatasets },
                     options: {
                         responsive: true,
                         maintainAspectRatio: false,
@@ -552,16 +659,33 @@
                         plugins: {
                             legend: { position: 'top' },
                             datalabels: {
-                                display: true,
+                                display: showLabels,
                                 align: 'top',
                                 anchor: 'end',
                                 color: '#212529',
-                                font: { weight: 'bold', size: 11 },
-                                formatter: value => value > 0 ? value : ''
+                                font: { weight: 'bold', size: 10 },
+                                formatter: (value, ctxArg) => {
+                                    if (value === null || value === undefined) return '';
+                                    if (ctxArg.dataset.yAxisID === 'y1') return value;
+                                    return value > 0 ? value : '';
+                                }
                             }
                         },
                         scales: {
-                            y: { beginAtZero: true, ticks: { precision: 0 } }
+                            y: {
+                                type: 'linear',
+                                position: 'left',
+                                beginAtZero: true,
+                                ticks: { precision: 0 },
+                                title: { display: true, text: 'Anzahl (Takte / Status)' }
+                            },
+                            y1: {
+                                type: 'linear',
+                                position: 'right',
+                                display: hasRightAxis,
+                                grid: { drawOnChartArea: false },
+                                title: { display: true, text: 'Temperatur (°C) / Anforderung (%)' }
+                            }
                         }
                     },
                     plugins: typeof ChartDataLabels !== 'undefined' ? [ChartDataLabels] : []
